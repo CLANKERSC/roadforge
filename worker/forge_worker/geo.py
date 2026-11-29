@@ -32,7 +32,7 @@ class Georef:
     def proj4(self) -> str:
         return (
             f"+proj=tmerc +lat_0={self.lat0:.8f} +lon_0={self.lon0:.8f} +k=1 +x_0=0 +y_0=0 "
-            "+ellps=WGS84 +units=m +no_defs"
+            "+datum=WGS84 +units=m +no_defs"
         )
 
     @cached_property

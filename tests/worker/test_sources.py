@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from forge_worker import licences
 from forge_worker.cache import DownloadCache
 from forge_worker.selection import SelectionRequest, build_selection
@@ -94,3 +96,21 @@ def test_cache_reuses_and_survives_failed_downloads(tmp_path: Path) -> None:
     second.path.write_bytes(b"corrupted!")  # size changed -> treated as missing
     assert cache.lookup("src", "a/b:c") is None
     cache.close()
+
+
+def test_one_try_requests_are_not_repeated(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A map server that hangs must cost one wait, not four: the caller has other servers."""
+    import requests
+
+    from forge_worker.http import Http, HttpError
+
+    http, calls = Http(), []
+
+    def hang(method: str, url: str, **kwargs: object) -> None:
+        calls.append(url)
+        raise requests.ReadTimeout("silent")
+
+    monkeypatch.setattr(http._session, "request", hang)
+    with pytest.raises(HttpError):
+        http.post_json("https://overpass.example/api", data={}, once=True)
+    assert len(calls) == 1

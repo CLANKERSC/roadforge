@@ -41,6 +41,9 @@ REPAIR_TEXT = {
     "terrain_extra_passes": "Extra passes needed to press the terrain under the road",
 }
 
+OFF_GROUND_M = 2.0  # a road this far from the measured ground gets a note in the report
+OFF_GROUND_MIN_LENGTH_M = 10
+
 
 def clearance(dtm: Dtm, mesh: RoadMesh, bridge_edges: set[int]) -> tuple[float, int, float]:
     """(smallest gap road-above-terrain on normal roads, points below the limit, same for bridge decks)."""
@@ -73,6 +76,34 @@ def _components(profiles: list[Profile], n_nodes: int) -> int:
     for p in profiles:
         parent[find(p.edge.a)] = find(p.edge.b)
     return len({find(n) for p in profiles for n in (p.edge.a, p.edge.b)})
+
+
+def ground_match(profiles: list[Profile]) -> tuple[float, list[str]]:
+    """How much of the road sits on the measured ground, and which roads leave it.
+
+    A road is only moved off the ground to keep it drivable, so a long stretch far from it
+    means the height data and the map disagree there. The user should know where.
+    """
+    total, close = 0, 0
+    worst: list[tuple[float, int, str]] = []
+    for p in profiles:
+        if p.edge.bridge or p.edge.tunnel:
+            continue
+        off = np.abs(p.z - p.z_ground)
+        total += len(off)
+        close += int((off <= 1.0).sum())
+        far_m = int(round(float((off > OFF_GROUND_M).sum()) * p.length / max(len(off), 1)))
+        if far_m >= OFF_GROUND_MIN_LENGTH_M:
+            worst.append((float(off.max()), far_m, p.edge.name or f"an unnamed {p.edge.cls} road"))
+    worst.sort(reverse=True)
+    notes = [
+        f"{name}: {far_m} m of it sits up to {gap:.1f} m above or below the measured ground, "
+        "because the ground there is steeper than a road of this type can be. Worth a look in game."
+        for gap, far_m, name in worst[:5]
+    ]
+    if len(worst) > 5:
+        notes.append(f"{len(worst) - 5} more roads leave the measured ground by over {OFF_GROUND_M:.0f} m.")
+    return (round(100.0 * close / total, 1) if total else 100.0), notes
 
 
 def check_drivability(
@@ -156,6 +187,8 @@ def check_drivability(
         notes.append(f"The roads form {parts} separate networks that are not connected inside the selection.")
     if repairs.get("overpasses_with_low_headroom"):
         notes.append("Some overpasses have less than 5 m headroom.")
+    near, off_ground = ground_match(profiles)
+    notes.extend(off_ground)
     return {
         "version": 1,
         "ok": all(c["ok"] for c in checks),
@@ -169,5 +202,6 @@ def check_drivability(
             "bridges": int(mesh.stats.get("bridges", 0)),
             "steepest_percent_by_type": {k: round(v * 100, 1) for k, v in sorted(by_class.items())},
             "separate_networks": parts,
+            "road_within_1m_of_ground_percent": near,
         },
     }
