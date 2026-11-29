@@ -90,3 +90,11 @@ Each entry: what we assumed, why, and how to check it.
   ZIP is so it can be copied by hand.
 - **App data on Windows** moved from `%LOCALAPPDATA%\RoadForge` (which is also where the
   installer puts the program) to `%LOCALAPPDATA%\RoadForgeData`. Old data is moved once.
+
+## Datum (0.3.4)
+
+- The local map grid is a transverse Mercator on the WGS 84 **datum** (`+datum=WGS84`), not just
+  the WGS 84 ellipsoid. With only the ellipsoid PROJ treats the grid as "unknown datum" and
+  skips the datum shift for sources on another datum. For Czech S-JTSK data that is 116 m.
+- S-JTSK to WGS 84 uses the 7-parameter shift that ships with PROJ (about 1 m accuracy). No
+  grid file is downloaded.

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.4 – Ground in the right place (2026-11-29)
+
+- Fixed: in Czechia the terrain and the aerial photo were placed about 116 m away from the
+  roads (81 m east, 84 m north). The Czech survey data uses its own grid and datum (S-JTSK),
+  and the shift to the worldwide datum was skipped. Roads therefore lay on the wrong piece of
+  hillside and were cut and filled by up to 7 m. In the real Turkovice data 99.9 % of all road
+  points now sit within 1 m of the measured ground (before: 95.7 %), no road needs its slope
+  limited any more, and the real road benches are visible in the scan under the road.
+  Maps outside Czechia were not affected.
+- The build report now says how much of the road sits within 1 m of the measured ground and
+  names up to five roads that leave it by more than 2 m, on every map.
+- Old Czech builds are rebuilt from the terrain step on the next Rebuild.
+
 ## 0.3.3 – Trees (2026-11-26)
 
 - Forests, scrub, orchards, tree rows and single trees from OpenStreetMap are planted in the

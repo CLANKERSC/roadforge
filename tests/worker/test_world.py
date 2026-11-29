@@ -365,3 +365,25 @@ def test_selection_without_roads_fails_with_a_clear_message(client: TestClient, 
     job = build(client, PRAGUE_AREA)
     assert job["state"] == "failed" and "no drivable roads" in job["message"]
     assert job["completed_stages"] == ["select", "fetch", "terrain"]
+
+
+def test_czech_terrain_lands_under_the_roads(client: TestClient, db_path: Path) -> None:
+    """The Czech height data uses its own national grid and datum. Placed without the datum
+    shift it ends up about 116 m from the roads, which once put roads on the wrong hillside."""
+    from .fakes import fake_height
+
+    job = build(client, PRAGUE_AREA)
+    assert job["state"] == "done", job["message"]
+    work = files(db_path, job)
+    geo, dtm = Georef.read(work / "georef.json"), Dtm.read(work / "dtm.tif")
+    xs, ys = dtm.cell_xy()
+    step = max(1, len(xs) // 12)
+    worst = 0.0
+    for x in xs[step::step]:
+        for y in ys[step::step]:
+            lon, lat = geo.to_lonlat(float(x), float(y))
+            here = float(dtm.sample(np.array([x]), np.array([y]))[0])
+            worst = max(worst, abs(here - float(fake_height(lon, lat))))
+    assert worst < 1.0, f"terrain is up to {worst:.1f} m off the real height at the same spot"
+    report = json.loads((work / "drivability.json").read_text(encoding="utf-8"))
+    assert report["summary"]["road_within_1m_of_ground_percent"] > 80

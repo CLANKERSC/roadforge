@@ -41,7 +41,7 @@ from forge_worker.stages.common import (
 from forge_worker.terrain import DTM_RES, Dtm, build_dtm
 from forge_worker.validate import check_drivability, clearance
 
-CODE_VERSION = 3  # bump when a stage's output changes, so old cached stages are rebuilt
+CODE_VERSION = 4  # bump when a stage's output changes, so old cached stages are rebuilt
 MAX_DTM_CELLS = 30_000_000
 DTM_STEPS = (DTM_RES, 3.0, 4.0, 6.0, 8.0)
 
@@ -269,6 +269,10 @@ def run_check(ctx: StageContext) -> None:
         ctx.log(note, "warning")
     failed = [c["label"] for c in report["checks"] if not c["ok"]]
     s = report["summary"]
+    if "road_within_1m_of_ground_percent" in s:
+        ctx.log(
+            f"{s['road_within_1m_of_ground_percent']} % of the road sits within 1 m of the measured ground"
+        )
     if failed:
         ctx.report(1.0, f"Built, but {len(failed)} drivability checks need a look")
     else:
