@@ -37,9 +37,11 @@ def run_build(
     with TestClient(create_app(data_dir, TOKEN)) as client:
         body = {"kind": "build", "name": "Live test", "params": {"selection": selection, "name": "Live test"}}
         job = client.post("/jobs", json=body, headers=AUTH).json()
-        job = wait_for(client, job["id"], {"done", "failed", "cancelled"}, timeout=900)
-        logs = client.get(f"/jobs/{job['id']}/logs", headers=AUTH).json()
-    print("\n".join(f"{entry['level']}: {entry['message']}" for entry in logs))
+        try:
+            job = wait_for(client, job["id"], {"done", "failed", "cancelled"}, timeout=1200)
+        finally:  # also when it never finishes: the log says which service kept us waiting
+            logs = client.get(f"/jobs/{job['id']}/logs", headers=AUTH).json()
+            print("\n".join(f"{entry['level']}: {entry['message']}" for entry in logs))
     assert job["state"] == "done", job["message"]
     # the real place must come out drivable: every check of the drivability report passes
     report = json.loads((data_dir / "builds" / job["id"] / "drivability.json").read_text(encoding="utf-8"))

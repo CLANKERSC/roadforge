@@ -23,7 +23,7 @@ OVERPASS_URLS = [
     "https://overpass.kumi.systems/api/interpreter",
 ]
 # Seconds to wait before each round over all servers. A busy server usually frees up in a minute.
-ROUND_WAITS: tuple[float, ...] = (0, 15, 45, 90)
+ROUND_WAITS: tuple[float, ...] = (0, 30, 60)
 
 
 def query_overpass(ctx: FetchContext, query: str) -> dict[str, Any]:
@@ -38,11 +38,15 @@ def query_overpass(ctx: FetchContext, query: str) -> dict[str, Any]:
         for url in OVERPASS_URLS:
             ctx.check_cancelled()
             try:
-                data = ctx.http.post_json(url, data={"data": query}, timeout=(10, 120), total_timeout=300)
+                # one try per server and round: the other servers and the next round are the retry
+                data = ctx.http.post_json(
+                    url, data={"data": query}, timeout=(10, 90), total_timeout=240, once=True
+                )
             except HttpError as exc:
                 if exc.status is not None and exc.status not in RETRY_STATUS:
                     raise  # our own mistake (bad query): another server would say the same
                 last = exc
+                ctx.log(f"Map server did not answer ({exc}), trying the next one", "info")
             except ValueError as exc:  # a full server sometimes answers with an HTML page
                 last = RuntimeError(f"{url.split('/')[2]}: answer was not map data ({type(exc).__name__})")
             else:

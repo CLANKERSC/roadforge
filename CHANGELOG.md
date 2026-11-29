@@ -16,6 +16,9 @@ their grass-covered beds in the ground showed.
   map has to define itself; the map now defines them, pointing at the game's own textures.
 - Navigation roads are no longer projected onto the road mesh (this gave a "packed position
   exceeded supported local range" error in the game log).
+- A map server that goes silent now costs one wait of 90 s instead of four in a row, and the
+  log names the server. The worst case before the "servers are busy" message drops from over
+  an hour to about a quarter of an hour.
 - Not yet seen in the game: this version.
 
 ## 0.3.4 – Ground in the right place (2026-11-29)

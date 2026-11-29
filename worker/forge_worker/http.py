@@ -61,6 +61,11 @@ class Http:
         reraise=True,
     )
     def request(self, method: str, url: str, **kwargs: Any) -> requests.Response:
+        return self.request_once(method, url, **kwargs)
+
+    def request_once(self, method: str, url: str, **kwargs: Any) -> requests.Response:
+        """One try, no repeats. For callers that have other servers to turn to: repeating a
+        request that hangs for two minutes four times over keeps the user waiting for nothing."""
         self._throttle(url)
         total = float(kwargs.pop("total_timeout", TOTAL_TIMEOUT))
         end = time.monotonic() + total
@@ -90,4 +95,5 @@ class Http:
         return self.get(url, **kwargs).json()
 
     def post_json(self, url: str, **kwargs: Any) -> Any:
-        return self.request("POST", url, **kwargs).json()
+        once = bool(kwargs.pop("once", False))
+        return (self.request_once if once else self.request)("POST", url, **kwargs).json()
