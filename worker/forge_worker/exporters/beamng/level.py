@@ -28,7 +28,9 @@ from forge_worker.buildings import Soup
 from forge_worker.exporters import textures
 from forge_worker.exporters.beamng.dae import write_dae
 from forge_worker.exporters.beamng.ter import TerrainGrid, pack_heights, write_ter
-from forge_worker.roadgeom import Profile
+from forge_worker.exporters.beamng.tree_materials import FOLIAGE_GROUND, TREE_MATERIALS
+from forge_worker.roadgeom import Profile, normals
+from forge_worker.roadmesh import marking_plan
 from forge_worker.scene import MeshOut
 from forge_worker.terrain import Dtm
 from forge_worker.vegetation import Plant
@@ -149,14 +151,19 @@ def shrink_for_beamng(dtm: Dtm) -> tuple[NDArray[np.float32], float]:
     return z, res
 
 
-def road_nodes(p: Profile, spacing: float = 8.0) -> list[list[float]]:
-    """Centreline points [x, y, z, width] for a DecalRoad: both ends exactly, then every few metres."""
+def node_indices(p: Profile, spacing: float = 8.0) -> list[int]:
+    """Which centreline points become DecalRoad nodes: both ends exactly, then every few metres."""
     keep = [0]
     for i in range(1, len(p.s) - 1):
         if p.s[i] - p.s[keep[-1]] >= spacing and p.s[-1] - p.s[i] >= spacing / 2:
             keep.append(i)
     if len(p.s) > 1:
         keep.append(len(p.s) - 1)
+    return keep
+
+
+def road_nodes(p: Profile, spacing: float = 8.0) -> list[list[float]]:
+    """Centreline points [x, y, z, width] for a DecalRoad."""
     return [
         [
             round(float(p.xy[i, 0]), 3),
@@ -164,7 +171,7 @@ def road_nodes(p: Profile, spacing: float = 8.0) -> list[list[float]]:
             round(float(p.z[i]), 3),
             round(p.edge.width, 2),
         ]
-        for i in keep
+        for i in node_indices(p, spacing)
     ]
 
 
@@ -189,11 +196,96 @@ def decal_road(p: Profile, level_id: str) -> dict[str, Any]:
         "lanesLeft": left,
         "lanesRight": right,
         "improvedSpline": True,
-        "overObjects": True,  # the car drives on our road mesh, which lies above the terrain
+        # navigation only needs the nodes. Projecting this invisible road onto the road mesh
+        # gave "packed position exceeded supported local range ... inf" in the game log (0.3.4)
+        "overObjects": False,
         "textureLength": 5,
         "renderPriority": 10,
         "breakAngle": 3,
     }
+
+
+PAINTED = ("asphalt", "concrete", "cobble", "gravel")  # road surfaces that are also painted on the terrain
+LINE_DECAL_W = 0.15
+
+
+def painted_road(p: Profile, level_id: str) -> dict[str, Any]:
+    """The road surface painted onto the terrain, the way the game's own maps draw roads.
+
+    The solid road mesh sits only a hand above the ground. From a distance the game draws the
+    ground more coarsely and it can cover the mesh, leaving a grass-coloured road. This decal
+    lies on whatever ground is drawn, so the road stays visible at any distance.
+    """
+    e = p.edge
+    name = f"paint_{e.id:05d}"
+    return {
+        "class": "DecalRoad",
+        "name": name,
+        "__parent": "RoadPaint",
+        "persistentId": _id(level_id, name),
+        "position": road_nodes(p)[0][:3],
+        "material": f"rf_decal_{e.surface}",
+        "nodes": road_nodes(p),
+        "drivability": -1,  # only for looks: navigation uses the roads in the Roads group
+        "improvedSpline": True,
+        "overObjects": False,
+        "textureLength": 6,
+        "renderPriority": 10,
+        "decalBias": 0.0015,
+        "breakAngle": 3,
+    }
+
+
+def painted_lines(p: Profile, level_id: str) -> list[dict[str, Any]]:
+    """Lane lines painted onto the terrain: the same lines the road mesh carries."""
+    e = p.edge
+    left = normals(p.xy)
+    out = []
+    for k, (offset, paint, period) in enumerate(marking_plan(e)):
+        name = f"line_{e.id:05d}_{k}"
+        nodes = [
+            [
+                round(float(p.xy[i, 0] + left[i, 0] * offset), 3),
+                round(float(p.xy[i, 1] + left[i, 1] * offset), 3),
+                round(float(p.z[i]), 3),
+                LINE_DECAL_W,
+            ]
+            for i in node_indices(p)
+        ]
+        dashed = period > 0
+        out.append(
+            {
+                "class": "DecalRoad",
+                "name": name,
+                "__parent": "RoadPaint",
+                "persistentId": _id(level_id, name),
+                "position": nodes[0][:3],
+                "material": f"rf_decal_dash_{int(paint)}_{int(period)}" if dashed else "rf_decal_line",
+                "nodes": nodes,
+                "drivability": -1,
+                "improvedSpline": True,
+                "overObjects": False,
+                "textureLength": period if dashed else 4,
+                "renderPriority": 23,  # above the road surface (10), as on the game's own maps
+                "decalBias": 0.0015,
+                "breakAngle": 3,
+            }
+        )
+    return out
+
+
+def _edge_fade(width: int = 64, soft: float = 0.12) -> NDArray[np.uint8]:
+    """Opacity across a painted road: solid in the middle, fading out at both edges."""
+    u = (np.arange(width) + 0.5) / width
+    a = np.clip(np.minimum(u, 1.0 - u) / soft, 0.0, 1.0)
+    return np.tile((a * 255).astype(np.uint8), (8, 1))[None, :, :]
+
+
+def _dash_mask(paint: float, period: float, length: int = 256) -> NDArray[np.uint8]:
+    """Opacity along a dashed line: one repeat of the texture is one dash and one gap."""
+    v = (np.arange(length) + 0.5) / length
+    a = np.where(v < paint / period, 255, 0).astype(np.uint8)
+    return np.tile(a[:, None], (1, 8))[None, :, :]
 
 
 def heading_matrix(heading_deg: float) -> list[float]:
@@ -247,6 +339,7 @@ def write_level(root: Path, inp: LevelInputs) -> dict[str, Any]:
     level = root / "levels" / lid
     for sub in [
         "main/MissionGroup/Roads",
+        "main/MissionGroup/RoadPaint",
         "main/MissionGroup/RoadMeshes",
         "art/terrains",
         "art/shapes/roads",
@@ -390,6 +483,7 @@ def write_level(root: Path, inp: LevelInputs) -> dict[str, Any]:
             }
         )
     road_materials: dict[str, Any] = {}
+    road_maps: dict[str, dict[str, tuple[str, Any]]] = {}
     shapes = f"{base}/art/shapes/roads"
     for surface, ground in sorted(SURFACES.items()):
         name = material_name(surface)
@@ -401,6 +495,7 @@ def write_level(root: Path, inp: LevelInputs) -> dict[str, Any]:
             "roughnessMap": (f"{name}_r.data.png", ts.roughness),
             "ambientOcclusionMap": (f"{name}_ao.data.png", ts.ao),
         }
+        road_maps[surface] = maps
         for file, pixels in maps.values():
             _png(level / "art/shapes/roads" / file, pixels)
         road_materials[name] = {
@@ -427,7 +522,7 @@ def write_level(root: Path, inp: LevelInputs) -> dict[str, Any]:
     (level / "art/shapes/roads/main.materials.json").write_text(
         json.dumps(road_materials, indent=2, sort_keys=True), encoding="utf-8"
     )
-    nav_material = {
+    nav_material: dict[str, Any] = {
         NAV_MATERIAL: {
             "class": "Material",
             "name": NAV_MATERIAL,
@@ -440,6 +535,49 @@ def write_level(root: Path, inp: LevelInputs) -> dict[str, Any]:
             "version": 1.5,
         }
     }
+    lines = sorted({(pt, pd) for p in inp.profiles for _, pt, pd in marking_plan(p.edge) if pd > 0})
+
+    def decal(name: str, colour_of: str, opacity: NDArray[np.uint8], annotation: str) -> dict[str, Any]:
+        """A material for painting on the ground. The flags are the ones the game's own road
+        decals carry (see docs/FORMAT_NOTES_BEAMNG.md)."""
+        _png(level / "art/road" / f"{name}_o.data.png", opacity)
+        files = {key: f"{shapes}/{file}" for key, (file, _) in road_maps[colour_of].items()}
+        return {
+            "class": "Material",
+            "name": name,
+            "mapTo": name,
+            "persistentId": _id(lid, name),
+            "Stages": [
+                {
+                    **files,
+                    "opacityMap": f"{base}/art/road/{name}_o.data.png",
+                    "baseColorFactor": [1, 1, 1, 1],
+                    "opacityFactor": 1,
+                    "roughnessFactor": 1,
+                    "metallicFactor": 0,
+                },
+                {},
+                {},
+                {},
+            ],
+            "annotation": annotation,
+            "castShadows": False,
+            "materialTag0": "RoadAndPath",
+            "materialTag1": "beamng",
+            "translucent": True,
+            "translucentZWrite": True,
+            "version": 1.5,
+        }
+
+    for surface in PAINTED:
+        name = f"rf_decal_{surface}"
+        nav_material[name] = decal(
+            name, surface, _edge_fade(), "NATURE" if surface == "gravel" else "ASPHALT"
+        )
+    nav_material["rf_decal_line"] = decal("rf_decal_line", "marking", _edge_fade(soft=0.2), "ASPHALT")
+    for pt, pd in lines:
+        name = f"rf_decal_dash_{int(pt)}_{int(pd)}"
+        nav_material[name] = decal(name, "marking", _dash_mask(pt, pd), "ASPHALT")
     (level / "art/road/main.materials.json").write_text(
         json.dumps(nav_material, indent=2, sort_keys=True), encoding="utf-8"
     )
@@ -560,6 +698,37 @@ def write_level(root: Path, inp: LevelInputs) -> dict[str, Any]:
         (level / "art/forest/managedItemData.json").write_text(
             json.dumps(item_data, indent=2, sort_keys=True), encoding="utf-8"
         )
+        # the shared tree models name materials that every map has to define itself
+        tree_materials: dict[str, Any] = {}
+        for name, spec in sorted(TREE_MATERIALS.items()):
+            leafy = spec["alpha_ref"] is not None
+            tree_materials[name] = {
+                "class": "Material",
+                "name": name,
+                "mapTo": name,
+                "persistentId": _id(lid, f"tree-{name}"),
+                "Stages": [dict(spec["maps"]), {}, {}, {}],
+                **({"alphaTest": True, "alphaRef": spec["alpha_ref"]} if leafy else {}),
+                "doubleSided": spec["double_sided"],
+                "annotation": "NATURE",
+                "groundType": "WOOD",
+                "materialTag0": "vegetation",
+                "version": 1.5,
+            }
+        for name, depth in sorted(FOLIAGE_GROUND.items()):
+            tree_materials[name] = {
+                "class": "Material",
+                "name": name,
+                "mapTo": name,
+                "persistentId": _id(lid, f"tree-{name}"),
+                "Stages": [{}, {}, {}, {}],
+                "groundType": name,
+                "groundDepth": depth,
+            }
+        (level / "art/shapes/trees").mkdir(parents=True, exist_ok=True)
+        (level / "art/shapes/trees/main.materials.json").write_text(
+            json.dumps(tree_materials, indent=2, sort_keys=True), encoding="utf-8"
+        )
 
     # -- scene objects ---------------------------------------------------------
     def group(name: str, parent: str | None) -> dict[str, Any]:
@@ -632,6 +801,7 @@ def write_level(root: Path, inp: LevelInputs) -> dict[str, Any]:
         },
         group("RoadMeshes", "MissionGroup"),
         group("Roads", "MissionGroup"),
+        group("RoadPaint", "MissionGroup"),
         *([group("Buildings", "MissionGroup")] if building_statics else []),
         *(
             [
@@ -652,6 +822,14 @@ def write_level(root: Path, inp: LevelInputs) -> dict[str, Any]:
     (level / "main/MissionGroup/items.level.json").write_text(_lines(top), encoding="utf-8")
     (level / "main/MissionGroup/RoadMeshes/items.level.json").write_text(_lines(statics), encoding="utf-8")
     (level / "main/MissionGroup/Roads/items.level.json").write_text(_lines(roads), encoding="utf-8")
+    paint: list[dict[str, Any]] = []
+    for p in inp.profiles:
+        # a bridge deck is not ground: there the mesh alone carries the road
+        if len(p.s) < 2 or p.length < 2.0 or p.edge.bridge or p.edge.surface not in PAINTED:
+            continue
+        paint.append(painted_road(p, lid))
+        paint.extend(painted_lines(p, lid))
+    (level / "main/MissionGroup/RoadPaint/items.level.json").write_text(_lines(paint), encoding="utf-8")
 
     # -- info + preview --------------------------------------------------------
     _preview(level / "preview.png", inp.dtm, inp.profiles)
@@ -687,6 +865,7 @@ def write_level(root: Path, inp: LevelInputs) -> dict[str, Any]:
         "terrain_position": list(grid.position),
         "road_mesh_files": len(statics),
         "ai_roads": len(roads),
+        "painted_roads": len(paint),
         "building_files": len(building_statics),
         "plants": len(inp.plants),
     }

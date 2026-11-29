@@ -101,3 +101,23 @@ library `/assets/meshes/foliage/trees_library/...` (present in `content/assets/m
 
  Water, tunnels (open
 cuttings for now).
+
+## Learned from the 0.3.4 test (BeamNG.drive 0.40.6)
+
+- **Mesh names must not end in a number.** The COLLADA importer takes a trailing number as the
+  level-of-detail size of that mesh and merges meshes that share the rest of the name into one
+  object; after `_` or `-` the number counts as negative, and negative detail levels are never
+  drawn. `exporters/beamng/dae.py: mesh_name` appends `_m` to such names.
+- **Painted roads (DecalRoad).** Stock values copied from `italy`: line decals have
+  `renderPriority` 23, `decalBias` 0.0015, `textureLength` 4; road surfaces keep the default
+  priority 10, so a higher number is drawn on top. Decal materials are `translucent` with
+  `translucentZWrite`, an `opacityMap` (`*_o.data.png`), `castShadows` false and
+  `materialTag0` "RoadAndPath". Across the road is the texture's x, along the road its y,
+  repeating every `textureLength` metres; dashed lines use one repeat per dash and gap.
+  Assumed, not yet seen in game: that our own decal materials render as intended.
+- **Tree materials.** The models under `/assets/meshes/foliage/trees_library` ask for
+  `Birch_Bark_01`, `beech_trunk`, `Oak_bark_01`, `m_ind_beech_leaves`, `m_oak_leaves_01` and
+  others. No shared file defines them; stock maps define them in
+  `levels/<id>/art/shapes/trees/**/main.materials.json` with textures under
+  `/assets/materials/tree/`. The `m_ind_*` and `m_oak_leaves_*` names are defined by no stock
+  map: we point them at the matching stock leaf textures (assumed).

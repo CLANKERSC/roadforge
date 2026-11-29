@@ -23,6 +23,17 @@ def _floats(a: NDArray[np.float64], digits: int) -> str:
     return " ".join(f"{v:.{digits}f}".rstrip("0").rstrip(".") or "0" for v in a.reshape(-1).tolist())
 
 
+def mesh_name(name: str) -> str:
+    """A mesh name the game shows as given.
+
+    The game reads a number at the end of a mesh name as that mesh's level of detail, and after
+    an underscore as a negative one, which is never drawn. "road_asphalt_08_05" was treated as
+    a hidden detail level of "road_asphalt_08": most roads and three of four wall colours
+    were missing in the game (0.3.4). A name that ends in a letter is just a name.
+    """
+    return f"{name}_m" if name[-1:].isdigit() else name
+
+
 def write_dae(
     path: Path, parts: list[tuple[str, str, NDArray[np.float64], NDArray[np.float64], NDArray[np.int64]]]
 ) -> None:
@@ -44,7 +55,7 @@ def write_dae(
         out.append(f'<material id="{m}" name="{m}"><instance_effect url="#{m}-fx"/></material>')
     out.append("</library_materials><library_geometries>")
     for name, material, vertices, uvs, faces in parts:
-        gid = escape(name)
+        gid = escape(mesh_name(name))
         v = np.asarray(vertices, dtype=np.float64)
         f = np.asarray(faces, dtype=np.int64)
         n = _normals(v, f)
@@ -73,7 +84,7 @@ def write_dae(
         )
     out.append('</library_geometries><library_visual_scenes><visual_scene id="scene" name="scene">')
     for name, material, *_ in parts:
-        gid = escape(name)
+        gid = escape(mesh_name(name))
         out.append(
             f'<node id="{gid}-node" name="{gid}" type="NODE"><instance_geometry url="#{gid}">'
             f'<bind_material><technique_common><instance_material symbol="{material}" target="#{material}"/>'

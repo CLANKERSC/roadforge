@@ -296,10 +296,15 @@ def _solid(soup: Soup, centre: A, nrm: A, stations: A, off: float) -> None:
     )  # fmt: skip
 
 
-def _add_markings(soup: Soup, e, stations: A, centre: A, nrm: A) -> None:  # type: ignore[no-untyped-def]
+def marking_plan(e) -> list[tuple[float, float, float]]:  # type: ignore[no-untyped-def]
+    """Painted lines of one road as (offset from the centre, paint length, period).
+
+    Positive offsets are to the left. A period of 0 means a solid line. The rules are used
+    for the road mesh and for the lines painted on the terrain, so both always agree.
+    """
     paved = e.surface in {"asphalt", "concrete"}
-    if not paved or e.cls in {"track", "service", "living_street"} or len(stations) < 2:
-        return
+    if not paved or e.cls in {"track", "service", "living_street"}:
+        return []
     hw = e.width / 2
     major = e.cls in {"motorway", "trunk", "primary", "secondary", "tertiary"}
     if e.cls in {"motorway", "trunk"} and e.oneway and e.width >= 9.0:
@@ -308,22 +313,28 @@ def _add_markings(soup: Soup, e, stations: A, centre: A, nrm: A) -> None:  # typ
         lanes = max(1, int(e.lanes))
         lane_w = (e.width - 3.0) / lanes
         first = hw - 0.5  # left edge of the leftmost lane
-        _solid(soup, centre, nrm, stations, first)
-        _solid(soup, centre, nrm, stations, first - lanes * lane_w)
-        for i in range(1, lanes):
-            _dashes(soup, centre, nrm, stations, first - i * lane_w, 6.0, 18.0)
-        return
+        plan = [(first, 0.0, 0.0), (first - lanes * lane_w, 0.0, 0.0)]
+        plan += [(first - i * lane_w, 6.0, 18.0) for i in range(1, lanes)]
+        return plan
+    plan = []
     if major and e.width >= 5.5:
-        for side in (-1.0, 1.0):
-            _solid(soup, centre, nrm, stations, side * (hw - 0.25))
+        plan += [(side * (hw - 0.25), 0.0, 0.0) for side in (-1.0, 1.0)]
     if e.width < 5.5:
-        return
+        return plan
     if e.oneway:
         lanes = max(1, int(e.lanes))
-        for i in range(1, lanes):
-            _dashes(soup, centre, nrm, stations, hw - i * e.width / lanes, 3.0, 9.0)
+        return plan + [(hw - i * e.width / lanes, 3.0, 9.0) for i in range(1, lanes)]
+    return [*plan, (0.0, 3.0, 9.0)]  # centre line: 3 m paint, 6 m gap
+
+
+def _add_markings(soup: Soup, e, stations: A, centre: A, nrm: A) -> None:  # type: ignore[no-untyped-def]
+    if len(stations) < 2:
         return
-    _dashes(soup, centre, nrm, stations, 0.0, 3.0, 9.0)  # centre line: 3 m paint, 6 m gap
+    for offset, paint, period in marking_plan(e):
+        if period > 0:
+            _dashes(soup, centre, nrm, stations, offset, paint, period)
+        else:
+            _solid(soup, centre, nrm, stations, offset)
 
 
 def _add_bridge_walls(soup: Soup, width: float, stations: A, centre: A, nrm: A) -> None:

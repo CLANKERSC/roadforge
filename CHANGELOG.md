@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.5 – Roads that the game actually draws (2026-11-29)
+
+From the 0.3.4 test in BeamNG.drive 0.40.6 on a 6 km² map: most roads were not drawn, only
+their grass-covered beds in the ground showed.
+
+- Fixed: the game reads a number at the end of a mesh name as a level of detail, and after an
+  underscore as a hidden one. Road pieces were named like `road_asphalt_08_05`, so only pieces
+  ending in `_00` were drawn (16 of 448 on the test map). Building walls in three of the four
+  colours were hidden the same way. Mesh names now end in a letter.
+- New: every road on the ground is also painted onto the terrain as a decal (asphalt, concrete,
+  cobbles, gravel) with its lane lines above it, the way the game's own maps draw roads. A road
+  stays visible even where the game draws the ground over the thin road mesh.
+- Fixed: trees had no bark or leaves. The game's shared tree models name materials that every
+  map has to define itself; the map now defines them, pointing at the game's own textures.
+- Navigation roads are no longer projected onto the road mesh (this gave a "packed position
+  exceeded supported local range" error in the game log).
+- Not yet seen in the game: this version.
+
 ## 0.3.4 – Ground in the right place (2026-11-29)
 
 - Fixed: in Czechia the terrain and the aerial photo were placed about 116 m away from the

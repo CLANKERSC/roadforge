@@ -41,7 +41,7 @@ from forge_worker.stages.world import CODE_VERSION, load_road_model
 from forge_worker.terrain import Dtm
 from forge_worker.vegetation import Plant, load_areas, place_plants
 
-EXPORT_VERSION = 4
+EXPORT_VERSION = 5
 
 
 def run_export(ctx: StageContext) -> None:

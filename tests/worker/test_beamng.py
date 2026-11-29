@@ -161,6 +161,10 @@ def test_build_writes_a_complete_beamng_mod(client: TestClient, db_path: Path) -
             assert len(tri.find("c:p", NS).text.split()) == count * 9  # type: ignore[union-attr]
             triangles += count
     assert triangles > 50_000
+    # a mesh name ending in a number would be read by the game as a hidden level of detail
+    for file in (n for n in zf.namelist() if n.endswith(".dae")):
+        for node in ET.fromstring(zf.read(file)).iterfind(".//c:node", NS):
+            assert not node.get("name", "")[-1].isdigit(), node.get("name")
 
     # AI roads: one per stretch, ends shared at junctions so the navigation graph is connected
     roads = read_lines(zf, root + "main/MissionGroup/Roads/items.level.json")
@@ -170,11 +174,32 @@ def test_build_writes_a_complete_beamng_mod(client: TestClient, db_path: Path) -
     for road in roads:
         assert road["class"] == "DecalRoad" and road["__parent"] == "Roads" and len(road["nodes"]) >= 2
         assert all(len(n) == 4 and n[3] >= 2.5 for n in road["nodes"])
-        assert road["lanesLeft"] + road["lanesRight"] >= 1 and road["overObjects"] is True
+        assert road["lanesLeft"] + road["lanesRight"] >= 1 and road["overObjects"] is False
         for node in (road["nodes"][0], road["nodes"][-1]):
             ends[tuple(node[:3])] = ends.get(tuple(node[:3]), 0) + 1
     assert sum(1 for n in ends.values() if n >= 3) >= 10  # real junctions share one exact point
-    assert road["material"] in json.loads(zf.read(root + "art/road/main.materials.json"))
+    road_materials = json.loads(zf.read(root + "art/road/main.materials.json"))
+    assert road["material"] in road_materials
+
+    # every road on the ground is also painted onto the terrain, with its lane lines above it,
+    # so it stays visible where the game draws the ground over the thin road mesh
+    paint = read_lines(zf, root + "main/MissionGroup/RoadPaint/items.level.json")
+    surfaces = [p for p in paint if p["name"].startswith("paint_")]
+    lines = [p for p in paint if p["name"].startswith("line_")]
+    on_ground = [e for e in scene["road_graph"]["edges"] if not e["bridge"]]
+    assert len(surfaces) == len(on_ground) and len(lines) > 20
+    names = set(zf.namelist())
+    for item in paint:
+        assert item["class"] == "DecalRoad" and item["overObjects"] is False and len(item["nodes"]) >= 2
+        material = road_materials[item["material"]]
+        assert material["translucent"] is True and material["translucentZWrite"] is True
+        for key, file in material["Stages"][0].items():
+            if key.endswith("Map"):
+                assert file.lstrip("/") in names, file
+    assert all(s["renderPriority"] < line["renderPriority"] for s in surfaces[:1] for line in lines)
+    assert all(abs(line["nodes"][0][3] - 0.15) < 1e-9 for line in lines)
+    assert {s["material"] for s in surfaces} >= {"rf_decal_asphalt", "rf_decal_gravel"}
+
     credits = zf.read(root + "CREDITS.txt").decode("utf-8")
     assert "OpenStreetMap contributors" in credits and "ČÚZK" in credits
 
@@ -404,3 +429,14 @@ def test_trees_fill_forests_but_never_stand_on_a_road(tmp_path: Path) -> None:
     assert all(abs(p.z - 249.9) < 1e-6 and 0.8 <= p.scale <= 1.25 for p in plants)
     again, _ = place_plants(areas, points, rows, box(-250, -250, 450, 350), [road], dtm, seed=7)
     assert again == plants  # same map, same trees
+
+    # the shared tree models get the materials they ask for, pointing at the game's own textures
+    from forge_worker.exporters.beamng.level import LevelInputs, write_level
+
+    spawn = {"xyz": [0.0, 0.0, 250.0], "heading_deg": 0.0}
+    write_level(tmp_path / "mod", LevelInputs("woods", "Woods", dtm, [], [], spawn, "credits", plants=plants))
+    level = tmp_path / "mod/levels/woods"
+    trees = json.loads((level / "art/shapes/trees/main.materials.json").read_text(encoding="utf-8"))
+    assert {"Birch_Bark_01", "m_ind_beech_leaves", "m_oak_leaves_01", "leaves_strong"} <= set(trees)
+    assert trees["m_ind_beech_leaves"]["alphaTest"] is True
+    assert trees["Oak_bark_01"]["Stages"][0]["baseColorMap"].startswith("/assets/materials/tree/")
